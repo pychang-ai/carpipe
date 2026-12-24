@@ -446,6 +446,21 @@ public final class PlayerHelper {
     }
 
     /**
+     * Turns repeating a single video off, as it would keep a playlist on its first video. Repeating
+     * everything is left on, since the whole playlist is then still played.
+     *
+     * @param context used to reach the stored mode
+     */
+    public static void stopRepeatingSingleVideo(@NonNull final Context context) {
+        final SharedPreferences prefs = getPreferences(context);
+        if (retrieveRepeatModeFromPrefs(context, prefs)
+                == com.google.android.exoplayer2.Player.REPEAT_MODE_ONE) {
+            saveRepeatModeToPrefs(context, prefs,
+                    com.google.android.exoplayer2.Player.REPEAT_MODE_OFF);
+        }
+    }
+
+    /**
      * Gives the repeat mode that follows the current one, cycling off, one and all.
      * Kept free of Android dependencies so the cycle order can be unit tested.
      *

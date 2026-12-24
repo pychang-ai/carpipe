@@ -497,6 +497,9 @@ public final class Player implements PlaybackListener, Listener {
                 && playQueue != null
                 && !playQueue.isDisposed()) {
             // Do not re-init the same PlayQueue. Save time
+            // The stored repeat mode may have changed when the playlist was started again
+            simpleExoPlayer.setRepeatMode(
+                    PlayerHelper.retrieveRepeatModeFromPrefs(getContext(), getPrefs()));
             // Player can have state = IDLE when playback is stopped or failed
             // and we should retry in this case
             if (simpleExoPlayer.getPlaybackState()
