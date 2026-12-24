@@ -42,4 +42,11 @@
         layout="@layout/playlist_control"
         android:layout_below="@id/playlist_stream_count" />
 
+    <org.schabi.newpipe.views.PlaylistPlayModeView
+        android:id="@+id/playlist_play_mode"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_below="@id/playlist_control"
+        android:paddingHorizontal="8dp" />
+
 </RelativeLayout>

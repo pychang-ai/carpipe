@@ -769,6 +769,26 @@ public final class Player implements PlaybackListener, Listener {
         return true;
     }
 
+    /**
+     * Gives up on the current stream and goes on with the next one.
+     *
+     * @return whether there is a next one
+     */
+    private boolean skipFailedStream() {
+        if (exoPlayerIsNull() || playQueue == null) {
+            return false;
+        }
+        playQueue.error();
+        if (playQueue.getItem() == null) {
+            return false;
+        }
+        // otherwise the queue is set back to the failed video once the next one is loaded
+        if (playQueue.getIndex() < simpleExoPlayer.getCurrentTimeline().getWindowCount()) {
+            simpleExoPlayer.seekToDefaultPosition(playQueue.getIndex());
+        }
+        return true;
+    }
+
     public void reloadPlayQueueManager() {
         if (playQueueManager != null) {
             playQueueManager.dispose();
@@ -1576,6 +1596,7 @@ public final class Player implements PlaybackListener, Listener {
 
         saveStreamProgressState();
         boolean isCatchableException = false;
+        boolean isSkipped = false;
 
         switch (error.errorCode) {
             case ERROR_CODE_BEHIND_LIVE_WINDOW:
@@ -1602,9 +1623,9 @@ public final class Player implements PlaybackListener, Listener {
             case ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED:
             case ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED:
                 // Source errors, signal on playQueue and move on:
-                if (!exoPlayerIsNull() && playQueue != null) {
-                    playQueue.error();
-                }
+                isSkipped = skipFailedStream();
+                // with another video to go on with, the screen must not close the player
+                isCatchableException = isSkipped;
                 break;
             case ERROR_CODE_TIMEOUT:
             case ERROR_CODE_IO_UNSPECIFIED:
@@ -1621,7 +1642,7 @@ public final class Player implements PlaybackListener, Listener {
                 break;
         }
 
-        if (!isCatchableException) {
+        if (!isCatchableException || isSkipped) {
             createErrorNotification(error);
         }
 

@@ -105,6 +105,7 @@ import org.schabi.newpipe.player.playqueue.PlayQueueItem;
 import org.schabi.newpipe.player.playqueue.SinglePlayQueue;
 import org.schabi.newpipe.player.ui.MainPlayerUi;
 import org.schabi.newpipe.player.ui.VideoPlayerUi;
+import org.schabi.newpipe.ringtone.RingtoneActivity;
 import org.schabi.newpipe.util.Constants;
 import org.schabi.newpipe.util.DeviceUtils;
 import org.schabi.newpipe.util.ExtractorHelper;
@@ -510,6 +511,9 @@ public final class VideoDetailFragment
                 openDownloadDialog();
             }
         });
+        binding.detailControlsRingtone.setOnClickListener(makeOnClickListener(info ->
+                RingtoneActivity.open(requireContext(), info.getServiceId(), info.getUrl(),
+                        info.getName(), info.getDuration(), getPlayingPosition(info))));
         binding.detailControlsShare.setOnClickListener(makeOnClickListener(info ->
                 ShareUtils.shareText(requireContext(), info.getName(), info.getUrl(),
                         info.getThumbnails())));
@@ -1659,6 +1663,8 @@ public final class VideoDetailFragment
 
         binding.detailControlsDownload.setVisibility(
                 StreamTypeUtil.isLiveStream(info.getStreamType()) ? View.GONE : View.VISIBLE);
+        binding.detailControlsRingtone.setVisibility(
+                StreamTypeUtil.isLiveStream(info.getStreamType()) ? View.GONE : View.VISIBLE);
         binding.detailControlsBackground.setVisibility(
                 info.getAudioStreams().isEmpty() && info.getVideoStreams().isEmpty()
                         ? View.GONE : View.VISIBLE);
@@ -2072,6 +2078,19 @@ public final class VideoDetailFragment
                 .map(VideoPlayerUi::isFullscreen).orElse(false);
     }
 
+    /**
+     * @param info the video shown
+     * @return where the player is in that video, or 0 when it is not playing it
+     */
+    private long getPlayingPosition(final StreamInfo info) {
+        if (!playerIsNotStopped() || player.getPlayQueue() == null
+                || player.getPlayQueue().getItem() == null
+                || !info.getUrl().equals(player.getPlayQueue().getItem().getUrl())) {
+            return 0;
+        }
+        return player.getExoPlayer().getCurrentPosition();
+    }
+
     private boolean playerIsNotStopped() {
         return isPlayerAvailable() && !player.isStopped();
     }
@@ -2128,6 +2147,7 @@ public final class VideoDetailFragment
             binding.detailControlsBackground.setBackgroundColor(transparent);
             binding.detailControlsPopup.setBackgroundColor(transparent);
             binding.detailControlsDownload.setBackgroundColor(transparent);
+            binding.detailControlsRingtone.setBackgroundColor(transparent);
             binding.detailControlsShare.setBackgroundColor(transparent);
             binding.detailControlsOpenInBrowser.setBackgroundColor(transparent);
             binding.detailControlsPlayWithKodi.setBackgroundColor(transparent);

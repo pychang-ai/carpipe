@@ -237,6 +237,7 @@
     <string name="prefer_descriptive_audio_key">prefer_descriptive_audio</string>
     <string name="last_resize_mode">last_resize_mode</string>
     <string name="last_repeat_mode">last_repeat_mode</string>
+    <string name="playlist_play_single_key">playlist_play_single</string>
 
     <string name="reset_settings">reset_settings</string>
 

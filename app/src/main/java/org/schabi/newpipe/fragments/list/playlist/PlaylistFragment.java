@@ -51,10 +51,10 @@ import org.schabi.newpipe.util.ExtractorHelper;
 import org.schabi.newpipe.util.Localization;
 import org.schabi.newpipe.util.NavigationHelper;
 import org.schabi.newpipe.util.PlayButtonHelper;
-import org.schabi.newpipe.util.PlaylistPlayChooser;
 import org.schabi.newpipe.util.external_communication.ShareUtils;
 import org.schabi.newpipe.util.image.CoilHelper;
 import org.schabi.newpipe.util.text.TextEllipsizer;
+import org.schabi.newpipe.views.PlaylistPlayModeView;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -152,7 +152,7 @@ public class PlaylistFragment extends BaseListInfoFragment<StreamInfoItem, Playl
     protected void onStreamSelected(final StreamInfoItem selectedItem) {
         final boolean hasOthers = currentInfo != null
                 && (infoListAdapter.getItemsList().size() > 1 || currentInfo.hasNextPage());
-        PlaylistPlayChooser.choose(requireContext(), hasOthers,
+        PlaylistPlayModeView.play(requireContext(), hasOthers,
                 () -> super.onStreamSelected(selectedItem),
                 () -> NavigationHelper.playOnMainPlayer(activity,
                         getPlayQueueStartingAt(selectedItem)));

@@ -103,6 +103,7 @@
         android:textColor="?attr/colorPrimary" />
 
     <LinearLayout
+        android:id="@+id/playlist_control_container"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_below="@id/playlist_description_read_more">
@@ -111,5 +112,12 @@
             android:id="@+id/playlist_control"
             layout="@layout/playlist_control" />
     </LinearLayout>
+
+    <org.schabi.newpipe.views.PlaylistPlayModeView
+        android:id="@+id/playlist_play_mode"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_below="@id/playlist_control_container"
+        android:paddingHorizontal="8dp" />
 
 </RelativeLayout>

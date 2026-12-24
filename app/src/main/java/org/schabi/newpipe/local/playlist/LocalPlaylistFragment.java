@@ -61,10 +61,10 @@ import org.schabi.newpipe.util.Localization;
 import org.schabi.newpipe.util.NavigationHelper;
 import org.schabi.newpipe.util.OnClickGesture;
 import org.schabi.newpipe.util.PlayButtonHelper;
-import org.schabi.newpipe.util.PlaylistPlayChooser;
 import org.schabi.newpipe.util.debounce.DebounceSavable;
 import org.schabi.newpipe.util.debounce.DebounceSaver;
 import org.schabi.newpipe.util.external_communication.ShareUtils;
+import org.schabi.newpipe.views.PlaylistPlayModeView;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -196,7 +196,7 @@ public class LocalPlaylistFragment extends BaseLocalListFragment<List<PlaylistSt
             public void selected(final LocalItem selectedItem) {
                 if (selectedItem instanceof PlaylistStreamEntry entry) {
                     final StreamEntity item = entry.getStreamEntity();
-                    PlaylistPlayChooser.choose(requireContext(),
+                    PlaylistPlayModeView.play(requireContext(),
                             itemListAdapter.getItemsList().size() > 1,
                             () -> NavigationHelper.openVideoDetailFragment(requireContext(),
                                     getFM(), item.getServiceId(), item.getUrl(), item.getTitle(),
