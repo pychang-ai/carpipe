@@ -51,6 +51,7 @@ import org.schabi.newpipe.util.ExtractorHelper;
 import org.schabi.newpipe.util.Localization;
 import org.schabi.newpipe.util.NavigationHelper;
 import org.schabi.newpipe.util.PlayButtonHelper;
+import org.schabi.newpipe.util.PlaylistPlayChooser;
 import org.schabi.newpipe.util.external_communication.ShareUtils;
 import org.schabi.newpipe.util.image.CoilHelper;
 import org.schabi.newpipe.util.text.TextEllipsizer;
@@ -145,6 +146,16 @@ public class PlaylistFragment extends BaseListInfoFragment<StreamInfoItem, Playl
 
     private PlayQueue getPlayQueueStartingAt(final StreamInfoItem infoItem) {
         return getPlayQueue(Math.max(infoListAdapter.getItemsList().indexOf(infoItem), 0));
+    }
+
+    @Override
+    protected void onStreamSelected(final StreamInfoItem selectedItem) {
+        final boolean hasOthers = currentInfo != null
+                && (infoListAdapter.getItemsList().size() > 1 || currentInfo.hasNextPage());
+        PlaylistPlayChooser.choose(requireContext(), hasOthers,
+                () -> super.onStreamSelected(selectedItem),
+                () -> NavigationHelper.playOnMainPlayer(activity,
+                        getPlayQueueStartingAt(selectedItem)));
     }
 
     @Override

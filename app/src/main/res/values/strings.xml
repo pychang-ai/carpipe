@@ -96,6 +96,9 @@
     <string name="dropbox_restore_done">Restored. Restart the app to see it.</string>
     <string name="dropbox_no_backups">No backups in Dropbox yet</string>
     <string name="dropbox_failed">Dropbox failed: %1$s</string>
+    <string name="playlist_play_choice_title">What to play?</string>
+    <string name="playlist_play_single">Play this video only</string>
+    <string name="playlist_play_whole">Play the whole playlist</string>
     <string name="speedcam_settings_title">Speed camera warnings</string>
     <string name="speedcam_enabled_title">Warn about speed cameras</string>
     <string name="speedcam_enabled_summary">Speaks a warning before a fixed camera while driving, and lowers the music to say it</string>

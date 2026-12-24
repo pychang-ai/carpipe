@@ -45,6 +45,9 @@
     <string name="dropbox_restore_done">已還原，重開 app 後生效。</string>
     <string name="dropbox_no_backups">Dropbox 上還沒有備份</string>
     <string name="dropbox_failed">Dropbox 失敗：%1$s</string>
+    <string name="playlist_play_choice_title">要播放什麼？</string>
+    <string name="playlist_play_single">播放單首</string>
+    <string name="playlist_play_whole">播放整個集合</string>
     <string name="speedcam_settings_title">測速照相警示</string>
     <string name="speedcam_enabled_title">測速照相警示</string>
     <string name="speedcam_enabled_summary">行車中接近固定式測速照相時語音提醒，播報時自動壓低音樂</string>

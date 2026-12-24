@@ -48,6 +48,7 @@ public final class NewPipeSettings {
     public static void initSettings(final Context context) {
         // first run migrations, then setDefaultValues, since the latter requires the correct types
         MigrationManager.runMigrationsIfNeeded(context);
+        applyAutoplayAlwaysOnce(context);
 
         // readAgain is true so that if new settings are added their default value is set
         PreferenceManager.setDefaultValues(context, R.xml.main_settings, true);
@@ -65,6 +66,30 @@ public final class NewPipeSettings {
         saveDefaultAudioDownloadDirectory(context);
 
         disableMediaTunnelingIfNecessary(context);
+    }
+
+    /**
+     * The old default, autoplay on Wi-Fi only, was written into the settings of every existing
+     * installation, so changing the default alone would not reach them. Moves them over once;
+     * Wi-Fi only can be chosen again afterwards, and "never" is left alone. This is not one of the
+     * numbered migrations because those numbers belong to upstream.
+     *
+     * @param context the context used to reach the settings
+     */
+    static void applyAutoplayAlwaysOnce(final Context context) {
+        final SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        final String appliedKey = context.getString(R.string.autoplay_always_applied_key);
+        if (prefs.getBoolean(appliedKey, false)) {
+            return;
+        }
+
+        final String autoplayKey = context.getString(R.string.autoplay_key);
+        final SharedPreferences.Editor editor = prefs.edit().putBoolean(appliedKey, true);
+        if (context.getString(R.string.autoplay_wifi_key)
+                .equals(prefs.getString(autoplayKey, null))) {
+            editor.putString(autoplayKey, context.getString(R.string.autoplay_always_key));
+        }
+        editor.apply();
     }
 
     static void saveDefaultVideoDownloadDirectory(final Context context) {

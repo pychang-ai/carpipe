@@ -422,17 +422,18 @@ public final class NavigationHelper {
         } else if (switchingPlayers) {
             // switching player to main player
             autoPlay = PlayerHolder.getInstance().isPlaying(); // keep play/pause state
-        } else if (playerType == PlayerType.MAIN) {
-            // opening new stream while already playing in main player
-            autoPlay = PlayerHelper.isAutoplayAllowedByUser(context);
         } else {
-            // opening new stream while already playing in another player
-            autoPlay = false;
+            // opening new stream while already playing in any player
+            autoPlay = PlayerHelper.isAutoplayAllowedByUser(context);
         }
+        // a stream picked while the background or popup player is open takes over from it
+        final boolean replaceOtherPlayer = autoPlay && !switchingPlayers
+                && playerType != null && playerType != PlayerType.MAIN;
 
         final RunnableWithVideoDetailFragment onVideoDetailFragmentReady = detailFragment -> {
             expandMainPlayer(detailFragment.requireActivity());
             detailFragment.setAutoPlay(autoPlay);
+            detailFragment.setReplaceOtherPlayer(replaceOtherPlayer);
             if (switchingPlayers && TextUtils.equals(detailFragment.getUrl(), url)) {
                 // Situation when user switches from players to main player. All needed data is
                 // here, we can start watching (assuming newQueue equals playQueue).

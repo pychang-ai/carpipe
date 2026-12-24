@@ -206,6 +206,7 @@ public final class VideoDetailFragment
     @State
     protected boolean autoPlayEnabled = true;
     private boolean forceFullscreen = false;
+    private boolean replaceOtherPlayer = false;
 
     @Nullable
     private StreamInfo currentInfo = null;
@@ -878,7 +879,14 @@ public final class VideoDetailFragment
                             }
                         }
 
-                        if (isAutoplayEnabled() || forceFullscreen) {
+                        if (replaceOtherPlayer && !isExternalPlayerEnabled()) {
+                            replaceOtherPlayer = false;
+                            // same steps as tapping the thumbnail
+                            if (isPlayerAvailable()) {
+                                player.setRecovery();
+                            }
+                            openVideoPlayerAutoFullscreen();
+                        } else if (isAutoplayEnabled() || forceFullscreen) {
                             openVideoPlayerAutoFullscreen();
                         }
                     }
@@ -1238,6 +1246,17 @@ public final class VideoDetailFragment
 
     public void setAutoPlay(final boolean autoPlay) {
         this.autoPlayEnabled = autoPlay;
+        if (!autoPlay) {
+            replaceOtherPlayer = false;
+        }
+    }
+
+    /**
+     * @param replace whether the next stream to load should start in the main player even though
+     *                the background or popup player is currently open
+     */
+    public void setReplaceOtherPlayer(final boolean replace) {
+        this.replaceOtherPlayer = replace;
     }
 
     private void startOnExternalPlayer(@NonNull final Context context,
