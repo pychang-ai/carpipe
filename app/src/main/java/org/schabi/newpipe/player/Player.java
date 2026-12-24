@@ -54,6 +54,7 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.media.AudioManager;
+import android.os.SystemClock;
 import android.support.v4.media.session.MediaSessionCompat;
 import android.util.Log;
 import android.view.LayoutInflater;
@@ -101,6 +102,7 @@ import org.schabi.newpipe.player.helper.CustomRenderersFactory;
 import org.schabi.newpipe.player.helper.LoadController;
 import org.schabi.newpipe.player.helper.PlayerDataSource;
 import org.schabi.newpipe.player.helper.PlayerHelper;
+import org.schabi.newpipe.player.helper.SourceErrorRetry;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
 import org.schabi.newpipe.player.mediasession.MediaSessionPlayerUi;
 import org.schabi.newpipe.player.notification.NotificationPlayerUi;
@@ -120,6 +122,7 @@ import org.schabi.newpipe.player.ui.PopupPlayerUi;
 import org.schabi.newpipe.player.ui.VideoPlayerUi;
 import org.schabi.newpipe.util.DependentPreferenceHelper;
 import org.schabi.newpipe.util.ExtractorHelper;
+import org.schabi.newpipe.util.InfoCache;
 import org.schabi.newpipe.util.ListHelper;
 import org.schabi.newpipe.util.NavigationHelper;
 import org.schabi.newpipe.util.SerializedCache;
@@ -191,6 +194,8 @@ public final class Player implements PlaybackListener, Listener {
 
     @Nullable
     private MediaSourceManager playQueueManager;
+    @NonNull
+    private final SourceErrorRetry sourceErrorRetry = new SourceErrorRetry();
 
     @Nullable
     private PlayQueueItem currentItem;
@@ -733,6 +738,32 @@ public final class Player implements PlaybackListener, Listener {
             Log.d(TAG, "Setting recovery, queue: " + queuePos + ", pos: " + windowPos);
         }
         playQueue.setRecovery(queuePos, windowPos);
+    }
+
+    /**
+     * Loads the current stream again and continues where it stopped, unless that has just been
+     * tried. The remembered stream info is dropped first, as it holds the address that failed.
+     *
+     * @return whether the stream is being reloaded
+     */
+    private boolean reloadInterruptedStream() {
+        if (exoPlayerIsNull() || playQueue == null) {
+            return false;
+        }
+        final PlayQueueItem item = playQueue.getItem();
+        if (item == null || item.getStreamType() == StreamType.LIVE_STREAM
+                || item.getStreamType() == StreamType.AUDIO_LIVE_STREAM
+                || !sourceErrorRetry.shouldRetry(item, SystemClock.elapsedRealtime())) {
+            return false;
+        }
+
+        Log.w(TAG, "Stream interrupted by the server, loading it again");
+        InfoCache.getInstance().removeInfo(item.getServiceId(), item.getUrl(),
+                InfoCache.Type.STREAM);
+        setRecovery(playQueue.getIndex(), Math.max(simpleExoPlayer.getCurrentPosition(), 0));
+        reloadPlayQueueManager();
+        onBuffering();
+        return true;
     }
 
     public void reloadPlayQueueManager() {
@@ -1552,8 +1583,13 @@ public final class Player implements PlaybackListener, Listener {
                 // switching to the buffering state
                 onBuffering();
                 break;
-            case ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE:
             case ERROR_CODE_IO_BAD_HTTP_STATUS:
+                if (reloadInterruptedStream()) {
+                    isCatchableException = true;
+                    break;
+                }
+                // it was reloaded a moment ago and failed again, so give up on it:
+            case ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE:
             case ERROR_CODE_IO_FILE_NOT_FOUND:
             case ERROR_CODE_IO_NO_PERMISSION:
             case ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED:
