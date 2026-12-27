@@ -1,6 +1,7 @@
 package org.schabi.newpipe.player;
 
 import static com.google.android.exoplayer2.PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW;
+import static com.google.android.exoplayer2.PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK;
 import static com.google.android.exoplayer2.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS;
 import static com.google.android.exoplayer2.PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED;
 import static com.google.android.exoplayer2.PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND;
@@ -54,6 +55,9 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.media.AudioManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.support.v4.media.session.MediaSessionCompat;
 import android.util.Log;
@@ -89,22 +93,26 @@ import org.schabi.newpipe.error.ErrorInfo;
 import org.schabi.newpipe.error.ErrorUtil;
 import org.schabi.newpipe.error.UserAction;
 import org.schabi.newpipe.extractor.Image;
+import org.schabi.newpipe.extractor.exceptions.ExtractionException;
 import org.schabi.newpipe.extractor.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.StreamInfo;
 import org.schabi.newpipe.extractor.stream.StreamType;
 import org.schabi.newpipe.extractor.stream.VideoStream;
 import org.schabi.newpipe.fragments.detail.VideoDetailFragment;
+import org.schabi.newpipe.ktx.ExceptionUtils;
 import org.schabi.newpipe.local.history.HistoryRecordManager;
 import org.schabi.newpipe.player.event.PlayerEventListener;
 import org.schabi.newpipe.player.event.PlayerServiceEventListener;
 import org.schabi.newpipe.player.helper.AudioReactor;
 import org.schabi.newpipe.player.helper.CustomRenderersFactory;
 import org.schabi.newpipe.player.helper.LoadController;
+import org.schabi.newpipe.player.helper.PlaybackLog;
 import org.schabi.newpipe.player.helper.PlayerDataSource;
 import org.schabi.newpipe.player.helper.PlayerHelper;
-import org.schabi.newpipe.player.helper.SourceErrorRetry;
+import org.schabi.newpipe.player.helper.StreamRecovery;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
 import org.schabi.newpipe.player.mediasession.MediaSessionPlayerUi;
+import org.schabi.newpipe.player.mediasource.FailedMediaSource;
 import org.schabi.newpipe.player.notification.NotificationPlayerUi;
 import org.schabi.newpipe.player.playback.MediaSourceManager;
 import org.schabi.newpipe.player.playback.PlaybackListener;
@@ -128,6 +136,7 @@ import org.schabi.newpipe.util.NavigationHelper;
 import org.schabi.newpipe.util.SerializedCache;
 import org.schabi.newpipe.util.StreamTypeUtil;
 import org.schabi.newpipe.util.image.CoilHelper;
+import org.schabi.newpipe.views.PlaylistPlayModeView;
 
 import java.util.List;
 import java.util.Objects;
@@ -177,6 +186,7 @@ public final class Player implements PlaybackListener, Listener {
 
     public static final int PLAY_PREV_ACTIVATION_LIMIT_MILLIS = 5000; // 5 seconds
     public static final int PROGRESS_LOOP_INTERVAL_MILLIS = 1000; // 1 second
+    private static final long RETRY_LOADING_MILLIS = 60_000; // to load a stream again
 
     /*//////////////////////////////////////////////////////////////////////////
     // Other constants
@@ -195,7 +205,14 @@ public final class Player implements PlaybackListener, Listener {
     @Nullable
     private MediaSourceManager playQueueManager;
     @NonNull
-    private final SourceErrorRetry sourceErrorRetry = new SourceErrorRetry();
+    private final StreamRecovery streamRecovery = new StreamRecovery();
+    @NonNull
+    private final Handler retryHandler = new Handler(Looper.getMainLooper());
+    private final PowerManager.WakeLock retryWakeLock;
+    private boolean isRetryPending = false;
+    @NonNull
+    private final SharedPreferences.OnSharedPreferenceChangeListener playModeListener =
+            (preferences, key) -> updatePauseAtEndOfVideo();
 
     @Nullable
     private PlayQueueItem currentItem;
@@ -299,6 +316,10 @@ public final class Player implements PlaybackListener, Listener {
         final PlayerDataSource dataSource = new PlayerDataSource(context,
                 new DefaultBandwidthMeter.Builder(context).build());
         loadController = new LoadController();
+        // the phone may fall asleep while nothing is playing, and would then not try again
+        retryWakeLock = ContextCompat.getSystemService(context, PowerManager.class)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "carpipe:StreamRetry");
+        retryWakeLock.setReferenceCounted(false);
 
         renderFactory = prefs.getBoolean(
                 context.getString(
@@ -617,6 +638,7 @@ public final class Player implements PlaybackListener, Listener {
         // restore the repeat mode chosen in a previous session
         simpleExoPlayer.setRepeatMode(
                 PlayerHelper.retrieveRepeatModeFromPrefs(getContext(), getPrefs()));
+        updatePauseAtEndOfVideo();
 
         playQueue = queue;
         playQueue.init();
@@ -655,6 +677,7 @@ public final class Player implements PlaybackListener, Listener {
         audioReactor = new AudioReactor(context, simpleExoPlayer);
 
         registerBroadcastReceiver();
+        prefs.registerOnSharedPreferenceChangeListener(playModeListener);
 
         // Setup UIs
         UIs.call(PlayerUi::initPlayer);
@@ -680,6 +703,8 @@ public final class Player implements PlaybackListener, Listener {
             Log.d(TAG, "destroyPlayer() called");
         }
         UIs.call(PlayerUi::destroyPlayer);
+        cancelRetry();
+        prefs.unregisterOnSharedPreferenceChangeListener(playModeListener);
 
         if (!exoPlayerIsNull()) {
             simpleExoPlayer.removeListener(this);
@@ -729,7 +754,9 @@ public final class Player implements PlaybackListener, Listener {
         final long duration = simpleExoPlayer.getDuration();
 
         // No checks due to https://github.com/TeamNewPipe/NewPipe/pull/7195#issuecomment-962624380
-        setRecovery(queuePos, MathUtils.clamp(windowPos, 0, duration));
+        // The duration is unknown while a stream is not loaded, which must not lose the position
+        setRecovery(queuePos, duration == C.TIME_UNSET
+                ? Math.max(windowPos, 0) : MathUtils.clamp(windowPos, 0, duration));
     }
 
     private void setRecovery(final int queuePos, final long windowPos) {
@@ -744,29 +771,90 @@ public final class Player implements PlaybackListener, Listener {
     }
 
     /**
-     * Loads the current stream again and continues where it stopped, unless that has just been
-     * tried. The remembered stream info is dropped first, as it holds the address that failed.
+     * Loads the current stream again, if needed after a while, and continues where it stopped.
      *
-     * @return whether the stream is being reloaded
+     * @param cause why the stream stopped
+     * @return whether the stream is going to be loaded again
      */
-    private boolean reloadInterruptedStream() {
+    private boolean retryStream(@NonNull final StreamRecovery.Cause cause) {
         if (exoPlayerIsNull() || playQueue == null) {
             return false;
         }
         final PlayQueueItem item = playQueue.getItem();
-        if (item == null || item.getStreamType() == StreamType.LIVE_STREAM
-                || item.getStreamType() == StreamType.AUDIO_LIVE_STREAM
-                || !sourceErrorRetry.shouldRetry(item, SystemClock.elapsedRealtime())) {
+        if (item == null || (cause == StreamRecovery.Cause.SERVER
+                && StreamTypeUtil.isLiveStream(item.getStreamType()))) {
+            return false;
+        }
+        final long delay = streamRecovery.nextDelay(item,
+                Math.max(simpleExoPlayer.getCurrentPosition(), 0), cause,
+                SystemClock.elapsedRealtime());
+        if (delay == StreamRecovery.GIVE_UP) {
             return false;
         }
 
-        Log.w(TAG, "Stream interrupted by the server, loading it again");
-        InfoCache.getInstance().removeInfo(item.getServiceId(), item.getUrl(),
-                InfoCache.Type.STREAM);
-        setRecovery(playQueue.getIndex(), Math.max(simpleExoPlayer.getCurrentPosition(), 0));
-        reloadPlayQueueManager();
+        cancelRetry();
+        PlaybackLog.add(context, "  loading again in " + delay + " ms");
+        isRetryPending = true;
+        retryWakeLock.acquire(delay + RETRY_LOADING_MILLIS);
+        retryHandler.postDelayed(() -> {
+            isRetryPending = false;
+            if (exoPlayerIsNull() || playQueue == null || playQueue.getItem() != item) {
+                return; // something else was chosen in the meantime
+            }
+            // the remembered stream info holds the address that failed
+            InfoCache.getInstance().removeInfo(item.getServiceId(), item.getUrl(),
+                    InfoCache.Type.STREAM);
+            setRecovery();
+            reloadPlayQueueManager();
+        }, delay);
         onBuffering();
         return true;
+    }
+
+    private void cancelRetry() {
+        retryHandler.removeCallbacksAndMessages(null);
+        isRetryPending = false;
+        if (retryWakeLock.isHeld()) {
+            retryWakeLock.release();
+        }
+    }
+
+    /**
+     * Stops trying, but keeps the player and the position, so that pressing play goes on.
+     */
+    private void pauseAfterFailure() {
+        PlaybackLog.add(context, "  gave up, paused");
+        setRecovery();
+        simpleExoPlayer.pause();
+        changeState(STATE_PAUSED);
+    }
+
+    /**
+     * Loads the stream again if it should be playing, but nothing has arrived for a long time and
+     * no error was reported either.
+     */
+    private void retryIfStuck() {
+        final int state = simpleExoPlayer.getPlaybackState();
+        final boolean isWaiting = getPlayWhenReady() && !isRetryPending
+                && (state == com.google.android.exoplayer2.Player.STATE_BUFFERING
+                || currentState == STATE_BLOCKED);
+        if (streamRecovery.isStuck(isWaiting, simpleExoPlayer.getBufferedPosition(),
+                SystemClock.elapsedRealtime())) {
+            logStop("nothing arrives, state " + state);
+            simpleExoPlayer.stop();
+            if (!retryStream(StreamRecovery.Cause.NETWORK)) {
+                pauseAfterFailure();
+            }
+        }
+    }
+
+    private void logStop(@NonNull final String reason) {
+        final PlayQueueItem item = playQueue == null ? null : playQueue.getItem();
+        PlaybackLog.add(context, reason
+                + " | at " + simpleExoPlayer.getCurrentPosition() / 1000 + " s of "
+                + (item == null ? "nothing" : item.getUrl())
+                + " | " + playerType + ", screen " + (screenOn ? "on" : "off")
+                + ", network " + PlaybackLog.networkName(context));
     }
 
     /**
@@ -775,13 +863,12 @@ public final class Player implements PlaybackListener, Listener {
      * @return whether there is a next one
      */
     private boolean skipFailedStream() {
-        if (exoPlayerIsNull() || playQueue == null) {
+        if (exoPlayerIsNull() || playQueue == null
+                || playQueue.getIndex() >= playQueue.size() - 1 || !streamRecovery.shouldSkip()) {
             return false;
         }
+        PlaybackLog.add(context, "  gave up, going on with the next one");
         playQueue.error();
-        if (playQueue.getItem() == null) {
-            return false;
-        }
         // otherwise the queue is set back to the failed video once the next one is loaded
         if (playQueue.getIndex() < simpleExoPlayer.getCurrentTimeline().getWindowCount()) {
             simpleExoPlayer.seekToDefaultPosition(playQueue.getIndex());
@@ -790,6 +877,9 @@ public final class Player implements PlaybackListener, Listener {
     }
 
     public void reloadPlayQueueManager() {
+        if (isRetryPending) {
+            cancelRetry(); // this is loading it already
+        }
         if (playQueueManager != null) {
             playQueueManager.dispose();
         }
@@ -810,6 +900,7 @@ public final class Player implements PlaybackListener, Listener {
 
     public void smoothStopForImmediateReusing() {
         // Pausing would make transition from one stream to a new stream not smooth, so only stop
+        cancelRetry();
         simpleExoPlayer.stop();
         setRecovery();
         UIs.call(PlayerUi::smoothStopForImmediateReusing);
@@ -1082,6 +1173,11 @@ public final class Player implements PlaybackListener, Listener {
             return;
         }
 
+        retryIfStuck();
+        if (isPlaying() && currentMetadata != null && currentMetadata.getErrors().isEmpty()) {
+            streamRecovery.onPlaying();
+        }
+
         onUpdateProgress(Math.max((int) simpleExoPlayer.getCurrentPosition(), 0),
                 (int) simpleExoPlayer.getDuration(), simpleExoPlayer.getBufferedPercentage());
     }
@@ -1107,6 +1203,12 @@ public final class Player implements PlaybackListener, Listener {
             Log.d(TAG, "ExoPlayer - onPlayWhenReadyChanged() called with: "
                     + "playWhenReady = [" + playWhenReady + "], "
                     + "reason = [" + reason + "]");
+        }
+        if (!playWhenReady && reason != com.google.android.exoplayer2.Player
+                .PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+            // 2: another app took over the sound, 3: headphones or car disconnected,
+            // 5: only one video was to be played
+            logStop("paused: reason " + reason);
         }
         final int playbackState = exoPlayerIsNull()
                 ? com.google.android.exoplayer2.Player.STATE_IDLE
@@ -1265,6 +1367,9 @@ public final class Player implements PlaybackListener, Listener {
         if (DEBUG) {
             Log.d(TAG, "onBuffering() called");
         }
+        if (getPlayWhenReady() && !isProgressLoopRunning()) {
+            startProgressLoop(); // it also notices when nothing arrives
+        }
 
         UIs.call(PlayerUi::onBuffering);
     }
@@ -1335,8 +1440,20 @@ public final class Player implements PlaybackListener, Listener {
             Log.d(TAG, "ExoPlayer - onRepeatModeChanged() called with: "
                     + "repeatMode = [" + repeatMode + "]");
         }
+        updatePauseAtEndOfVideo();
         UIs.call(playerUi -> playerUi.onRepeatModeChanged(repeatMode));
         notifyPlaybackUpdateToListeners();
+    }
+
+    /**
+     * Stops after each video if the user chose to play one only. Applies to what is playing right
+     * now, so the choice can be changed at any time.
+     */
+    private void updatePauseAtEndOfVideo() {
+        if (!exoPlayerIsNull()) {
+            simpleExoPlayer.setPauseAtEndOfMediaItems(PlaylistPlayModeView.playsSingle(context)
+                    && getRepeatMode() != REPEAT_MODE_ONE);
+        }
     }
 
     @Override
@@ -1431,7 +1548,9 @@ public final class Player implements PlaybackListener, Listener {
                             .flatMap(MediaItemTag::getMaybeAudioTrack).orElse(null);
             currentMetadata = tag;
 
-            if (!currentMetadata.getErrors().isEmpty()) {
+            // other errors are reported to onPlayerError(), which tries again first
+            if (currentMetadata.getErrors().stream().anyMatch(
+                    FailedMediaSource.FailedMediaSourceException.class::isInstance)) {
                 // new errors might have been added even if previousInfo == tag.getMaybeStreamInfo()
                 final ErrorInfo errorInfo = new ErrorInfo(
                         currentMetadata.getErrors(),
@@ -1573,16 +1692,13 @@ public final class Player implements PlaybackListener, Listener {
      * <li>For {@link PlaybackException#ERROR_CODE_TIMEOUT PLAYER_TIMEOUT},
      * {@link PlaybackException#ERROR_CODE_IO_UNSPECIFIED MEDIA_SOURCE_RESOLVER_TIMEOUT} and
      * {@link PlaybackException#ERROR_CODE_IO_NETWORK_CONNECTION_FAILED NO_NETWORK}:
-     * We can keep set the recovery record and keep to player at the current state until
-     * it is ready to play by restarting the {@link MediaSourceManager}.</li>
+     * We keep the position and load the stream again, for some minutes if needed.</li>
      * <li>On any ExoPlayer specific issue internal to its device interaction, such as
      * {@link PlaybackException#ERROR_CODE_DECODER_INIT_FAILED DECODER_ERROR}:
-     * We terminate the playback.</li>
-     * <li>For any other unspecified issue internal: We set a recovery and try to restart
-     * the playback.</li>
-     * For any error above that is <b>not</b> explicitly <b>catchable</b>, the player will
-     * create a notification so users are aware.
+     * We load the stream again once, then terminate the playback.</li>
      * </ul>
+     * {@link StreamRecovery} decides how often a stream is loaded again. When the player gives up
+     * it creates a notification so users are aware.
      *
      * @see com.google.android.exoplayer2.Player.Listener#onPlayerError(PlaybackException)
      */
@@ -1595,12 +1711,12 @@ public final class Player implements PlaybackListener, Listener {
         Log.e(TAG, "ExoPlayer - onPlayerError() called with:", error);
 
         saveStreamProgressState();
-        boolean isCatchableException = false;
-        boolean isSkipped = false;
+        logStop("stopped: " + error.getErrorCodeName() + " " + error.getCause());
+        boolean hasGivenUp = false;
+        boolean isShutdown = false;
 
         switch (error.errorCode) {
             case ERROR_CODE_BEHIND_LIVE_WINDOW:
-                isCatchableException = true;
                 simpleExoPlayer.seekToDefaultPosition();
                 simpleExoPlayer.prepare();
                 // Inform the user that we are reloading the stream by
@@ -1608,11 +1724,6 @@ public final class Player implements PlaybackListener, Listener {
                 onBuffering();
                 break;
             case ERROR_CODE_IO_BAD_HTTP_STATUS:
-                if (reloadInterruptedStream()) {
-                    isCatchableException = true;
-                    break;
-                }
-                // it was reloaded a moment ago and failed again, so give up on it:
             case ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE:
             case ERROR_CODE_IO_FILE_NOT_FOUND:
             case ERROR_CODE_IO_NO_PERMISSION:
@@ -1622,32 +1733,39 @@ public final class Player implements PlaybackListener, Listener {
             case ERROR_CODE_PARSING_MANIFEST_MALFORMED:
             case ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED:
             case ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED:
-                // Source errors, signal on playQueue and move on:
-                isSkipped = skipFailedStream();
-                // with another video to go on with, the screen must not close the player
-                isCatchableException = isSkipped;
+            // what ExoPlayer reports when it waits for data that is not being loaded
+            case ERROR_CODE_FAILED_RUNTIME_CHECK:
+                hasGivenUp = !retryStream(StreamRecovery.Cause.SERVER);
                 break;
             case ERROR_CODE_TIMEOUT:
             case ERROR_CODE_IO_UNSPECIFIED:
             case ERROR_CODE_IO_NETWORK_CONNECTION_FAILED:
             case ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT:
             case ERROR_CODE_UNSPECIFIED:
-                // Reload playback on unexpected errors:
-                setRecovery();
-                reloadPlayQueueManager();
+                hasGivenUp = !retryStream(ExceptionUtils.hasAssignableCause(error,
+                        ExtractionException.class)
+                        ? StreamRecovery.Cause.SERVER : StreamRecovery.Cause.NETWORK);
                 break;
             default:
                 // API, remote and renderer errors belong here:
-                onPlaybackShutdown();
+                isShutdown = !retryStream(StreamRecovery.Cause.DEVICE);
                 break;
         }
 
-        if (!isCatchableException || isSkipped) {
+        if (hasGivenUp && !skipFailedStream()) {
+            pauseAfterFailure();
+        }
+        if (hasGivenUp || isShutdown) {
             createErrorNotification(error);
+        }
+        if (isShutdown) {
+            PlaybackLog.add(context, "  gave up, player closed");
+            onPlaybackShutdown();
         }
 
         if (fragmentListener != null) {
-            fragmentListener.onPlayerError(error, isCatchableException);
+            // unless it was shut down, the screen must not close the player
+            fragmentListener.onPlayerError(error, !isShutdown);
         }
     }
 
@@ -1815,6 +1933,9 @@ public final class Player implements PlaybackListener, Listener {
         if (isStopped()) {
             // Some phones suspend a paused player after 10 minutes. This causes the player to
             // enter STATE_IDLE, causing playback to fail. So we try to recover from that here.
+            // The same goes for a player that was paused as it could not load the stream.
+            streamRecovery.reset();
+            setRecovery();
             reloadPlayQueueManager();
         }
 

@@ -15,6 +15,7 @@ import org.schabi.newpipe.R
 import org.schabi.newpipe.databinding.PlaylistControlBinding
 import org.schabi.newpipe.fragments.list.playlist.PlaylistControlViewHolder
 import org.schabi.newpipe.player.PlayerType
+import org.schabi.newpipe.views.PlaylistPlayModeView
 
 /**
  * Utility class for play buttons and their respective click listeners.
@@ -38,6 +39,8 @@ object PlayButtonHelper {
     ) {
         // click listener
         playlistControlBinding.playlistCtrlPlayAllButton.setOnClickListener {
+            // asking for all of them overrides an earlier choice to play only one
+            PlaylistPlayModeView.savePlaysSingle(activity, false)
             NavigationHelper.playOnMainPlayer(activity, fragment.getPlayQueue())
             showHoldToAppendToastIfNeeded(activity)
         }

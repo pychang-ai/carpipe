@@ -3,7 +3,7 @@
 
     <RadioButton
         android:id="@+id/play_playlist"
-        android:layout_width="0dp"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:minHeight="48dp"
@@ -12,7 +12,7 @@
 
     <RadioButton
         android:id="@+id/play_single"
-        android:layout_width="0dp"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:minHeight="48dp"

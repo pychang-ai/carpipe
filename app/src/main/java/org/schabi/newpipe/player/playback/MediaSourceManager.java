@@ -9,6 +9,8 @@ import androidx.collection.ArraySet;
 
 import org.reactivestreams.Subscriber;
 import org.reactivestreams.Subscription;
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException;
+import org.schabi.newpipe.extractor.exceptions.ContentNotSupportedException;
 import org.schabi.newpipe.extractor.exceptions.ExtractionException;
 import org.schabi.newpipe.player.mediaitem.MediaItemTag;
 import org.schabi.newpipe.player.mediasource.FailedMediaSource;
@@ -444,8 +446,15 @@ public class MediaSourceManager {
                         })
                 )
                 .onErrorReturn(throwable -> {
-                    if (throwable instanceof ExtractionException) {
+                    if (throwable instanceof ContentNotAvailableException
+                            || throwable instanceof ContentNotSupportedException) {
                         return FailedMediaSource.of(stream, new StreamInfoLoadException(throwable));
+                    }
+                    if (throwable instanceof ExtractionException) {
+                        // YouTube may answer properly a moment later, so let the player try again
+                        // instead of passing over the video. Not asked again too often, though.
+                        return FailedMediaSource.of(stream, new Exception(throwable),
+                                TimeUnit.MILLISECONDS.convert(15, TimeUnit.SECONDS));
                     }
                     // Non-source related error expected here (e.g. network),
                     // should allow retry shortly after the error.

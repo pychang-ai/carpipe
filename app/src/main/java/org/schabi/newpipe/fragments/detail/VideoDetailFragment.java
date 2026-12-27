@@ -1810,6 +1810,7 @@ public final class VideoDetailFragment
     @Override
     public void onQueueUpdate(final PlayQueue queue) {
         playQueue = queue;
+        updateOverlayPlayQueueButtonVisibility();
         if (DEBUG) {
             Log.d(TAG, "onQueueUpdate() called with: serviceId = ["
                     + serviceId + "], url = [" + url + "], name = ["
@@ -2492,6 +2493,9 @@ public final class VideoDetailFragment
             // binding is null when rotating the device...
             binding.overlayPlayQueueButton.setVisibility(
                     isPlayQueueEmpty ? View.GONE : View.VISIBLE);
+            binding.detailPlayMode.setVisibility(
+                    isPlayQueueEmpty || player.getPlayQueue().size() < 2
+                            ? View.GONE : View.VISIBLE);
         }
     }
 
